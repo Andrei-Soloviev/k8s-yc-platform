@@ -1,0 +1,6 @@
+understand_debt.md
+init_local_env.bash
+terraform.tfstate
+terraform.tfstate.backup
+.terraform
+*.tfvars
