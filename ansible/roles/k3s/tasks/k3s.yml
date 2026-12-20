@@ -1,0 +1,101 @@
+---
+- name: Create folder for k3s installer
+  ansible.builtin.file:
+    path: /usr/k3s
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Create folder for k3s config
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Download k3s
+  ansible.builtin.get_url:
+    url: https://get.k3s.io
+    dest: /usr/k3s/k3s-install.sh
+    mode: "0755"
+
+- name: Save k3s config
+  ansible.builtin.template:
+    src: templates/k3s_config.j2
+    dest: /etc/rancher/k3s/config.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  notify:
+    - Restart k3s
+
+- name: Update apt cache and upgrade packages
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    upgrade: "yes"
+    autoremove: true
+
+- name: Is reboot ruquired
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: is_reboot_required
+
+- name: Reboot
+  ansible.builtin.reboot:
+  when: is_reboot_required.stat.exists
+
+- name: Get current k3s version
+  ansible.builtin.command: k3s --version
+  changed_when: false
+  register: cur_k3s_version
+  failed_when: false
+
+- name: Install k3s
+  ansible.builtin.command: /usr/k3s/k3s-install.sh
+  environment:
+    INSTALL_K3S_VERSION: "{{ k3s_version }}"
+  when: "k3s_version not in cur_k3s_version.stdout"
+
+- name: Start k3s and add him to autostart
+  ansible.builtin.systemd:
+    name: k3s
+    state: started
+    daemon_reload: true
+    enabled: true
+
+- name: Start handler Restart k3s
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait k3s ready
+  ansible.builtin.command: k3s kubectl wait --for=condition=Ready node/{{ inventory_hostname }} --timeout=120s
+  changed_when: false
+  register: k3s_ready
+  until: k3s_ready.rc == 0
+  retries: 5
+  delay: 30
+
+
+# Сохранение kubeconfig
+- name: Create local folder for kubeconfig
+  ansible.builtin.file:
+    path: ~/yc-platform-secrets
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  become: false
+
+- name: Save base64 kubeconfig in register
+  ansible.builtin.slurp:
+    src: /etc/rancher/k3s/k3s.yaml
+  register: kubeconfig_base64
+
+- name: Save kubeconfig in local
+  ansible.builtin.copy:
+    content: "{{ kubeconfig_base64.content | b64decode | replace('127.0.0.1', ansible_host) }}"
+    dest: ~/yc-platform-secrets/k3s.config
+    mode: "0600"
+  delegate_to: localhost
+  become: false
