@@ -2,7 +2,7 @@
 
 Учебная платформа на Kubernetes в Yandex Cloud, которая поднимается с нуля одной-двумя командами: Terraform → Ansible → kubeadm → GitOps (ArgoCD) → observability.
 
-> **Статус:** 🚧 в работе. Текущий этап: **0** (см. [Roadmap](#roadmap)).
+> **Статус:** 🚧 в работе. Этап 0 закрыт, текущий этап: **1** (см. [Roadmap](#roadmap)).
 
 ## Зачем этот проект
 
@@ -58,7 +58,7 @@ flowchart LR
 ```
 .
 ├── terraform/          # инфраструктура в Yandex Cloud
-├── ansible/            # роли: hardening, k3s, подготовка нод, kubeadm
+├── ansible/            # роли: k3s (далее: подготовка нод, kubeadm)
 ├── k8s/                # Helm-чарты и манифесты ArgoCD (app-of-apps)
 ├── app/                # Node.js-приложение, Dockerfile, docker-compose
 ├── docs/
@@ -71,32 +71,60 @@ flowchart LR
 
 ## Быстрый старт
 
-> Раздел заполняется по мере готовности этапов.
-
 ### Требования
 
-- Аккаунт Yandex Cloud и `yc` CLI
+- Аккаунт Yandex Cloud, `yc` CLI, сервисный аккаунт с нужными ролями на каталог и роль `iam.serviceAccounts.tokenCreator` у пользователя на этот аккаунт
 - Terraform
 - Ansible
-- `kubectl`, `helm`
+- `kubectl`
+- SSH-ключ `~/.ssh/id_ed25519.pub`: Terraform передаёт его на ВМ для пользователя `ubuntu`
 
-### Подъём и удаление
+### Этап 0: single-node k3s
 
 ```bash
-# TODO: команды появятся после закрытия этапа 0
+# 1. Окружение для провайдера Yandex: токен сервисного аккаунта через имперсонацию
+export YC_TOKEN=$(yc iam create-token --impersonate-service-account-id <id_сервисного_аккаунта>)
+export YC_CLOUD_ID=$(yc config get cloud-id)
+export YC_FOLDER_ID=$(yc config get folder-id)
+
+# 2. Инфраструктура: сеть, подсеть, прерываемая ВМ
+cd terraform
+terraform init
+terraform apply
+terraform output external_ip_address_vm_1
+
+# 3. Вписать IP в ansible/inventory.ini:
+#    [k3s]
+#    k3s-server ansible_host=<IP> ansible_user=ubuntu
+
+# 4. Обновление пакетов, перезагрузка при необходимости, установка k3s, kubeconfig на локальную машину
+cd ../ansible
+ansible-playbook playbook.yml
+
+# 5. Проверка
+KUBECONFIG=~/yc-platform-secrets/k3s.config kubectl get nodes
+
+# 6. Удаление
+cd ../terraform
+terraform destroy
 ```
+
+Повторный прогон `ansible-playbook` даёт `changed=0`.
+
+**Известное ограничение:** IP ВМ переносится из `terraform output` в inventory вручную (шаг 3). Автоматизация запланирована на этап 1.
 
 ## Roadmap
 
 | Этап | Содержание | Срок | Статус |
 |---|---|---|---|
-| 0 | Terraform: 1 ВМ. Ansible: hardening + k3s | 12.12–19.12 | 🚧 |
-| 1 | VPC, подсети, SG, NLB, 3 ВМ, remote state с блокировками. kubeadm 1 CP + 2 воркера, CNI | 20.12–03.01 | ⏳ |
-| 2 | Node.js + PostgreSQL → Helm + CNPG. Traefik (Gateway API) + cert-manager. ArgoCD app-of-apps, деплой без простоя | 04.01–24.01 | ⏳ |
+| 0 | Terraform: 1 прерываемая ВМ. Ansible: обновление пакетов + идемпотентная установка k3s, kubeconfig на локальную машину | 12.12–26.12 | ✅ |
+| 1 | VPC, подсети, SG, NLB, 3 ВМ, remote state с блокировками. kubeadm 1 CP + 2 воркера, CNI | 20.12–03.01 | 🚧 |
+| 2 | Node.js + PostgreSQL → Helm + CNPG. Traefik (Gateway API) + cert-manager. ArgoCD app-of-apps, деплой без простоя. Воспроизвести зависание app-of-apps (InvalidSpecError) | 04.01–24.01 | ⏳ |
 | 3 | kube-prometheus-stack, Loki + Alloy. Алерты: OOM, память >90% лимита, деградация выкаток | 25.01–07.02 | ⏳ |
 | 4 | Бэкап/восстановление etcd, апгрейд минорной версии, drain + PDB, учебный инцидент и постмортем. NetworkPolicy, Trivy, kube-bench | 08.02–09.03 | ⏳ |
+| 5 | Kafka через оператор Strimzi (KRaft), событие из API → воркер, алерт на consumer lag, учебный отказ брокера | после 09.03 | ⏳ |
 
-**Отложено:** свой GitLab с раннером, Patroni, service mesh.
+**Отложено:** свой GitLab с раннером, Patroni, service mesh, hardening нод (SSH, файрвол), OS Login.
 
 ## Архитектурные решения (ADR)
 
