@@ -12,12 +12,16 @@ provider "yandex" {
   zone = "ru-central1-a"
 }
 
+data "yandex_compute_image" "ubuntu" {
+  family = "ubuntu-2404-lts"
+}
+
 resource "yandex_compute_disk" "boot-disk-1" {
   name     = "boot-disk-1"
   type     = "network-hdd"
   zone     = "ru-central1-a"
   size     = "20"
-  image_id = "fd82vchjp2kdjiuam29k"
+  image_id = data.yandex_compute_image.ubuntu.id
 }
 
 resource "yandex_compute_instance" "vm-1" {
